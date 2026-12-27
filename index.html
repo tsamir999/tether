@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Tether: a one-button orbit game</title>
+    <meta name="description" content="Let go, fly, latch on. A tiny one-button arcade game." />
+    <meta name="theme-color" content="#08060a" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <canvas id="game" aria-label="Tether game field"></canvas>
+
+    <div id="hud" hidden>
+      <output id="score">0</output>
+      <span id="combo"></span>
+    </div>
+
+    <nav>
+      <button id="theme" type="button">Blue</button>
+      <button id="sound" type="button">Sound on</button>
+    </nav>
+
+    <main id="panel" aria-live="polite">
+      <h1 id="title">Tether</h1>
+      <p id="line">Let go. Fly. Latch on.</p>
+      <p id="detail">Quick releases build a combo. Stay above the rising dark.</p>
+      <p id="hint">Tap or press Space</p>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

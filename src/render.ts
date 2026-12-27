@@ -1,0 +1,259 @@
+/**
+ * Canvas drawing. Glows and backdrop are pre-rendered once and blitted,
+ * and particles live in fixed arrays, so a frame allocates almost nothing.
+ */
+import { WIDTH, ORBIT_RADIUS, type Game } from "./game.ts";
+
+export type Theme = "red" | "blue";
+const PALETTES = {
+  red: { accent: "255,90,69", bg: "#08060a", haze: "rgba(180,35,26,0.16)" },
+  blue: { accent: "96,165,250", bg: "#05080f", haze: "rgba(37,99,235,0.16)" },
+};
+
+/** Least world height kept on screen. */
+const MIN_HEIGHT = 720;
+const TRAIL = 22;
+const PARTICLES = 96;
+const TAU = Math.PI * 2;
+
+export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean) {
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  const backdrop = document.createElement("canvas");
+  const stars = document.createElement("canvas");
+  const glow = document.createElement("canvas");
+  let palette = PALETTES.red;
+
+  let cssW = 0, cssH = 0, ratio = 1, scale = 1, viewW = WIDTH, viewH = MIN_HEIGHT, left = 0;
+  let camY = 0;
+
+  const trailX = new Float32Array(TRAIL), trailY = new Float32Array(TRAIL);
+  let trailHead = 0, trailSize = 0;
+  const bitX = new Float32Array(PARTICLES), bitY = new Float32Array(PARTICLES);
+  const bitVX = new Float32Array(PARTICLES), bitVY = new Float32Array(PARTICLES);
+  const bitLife = new Float32Array(PARTICLES);
+  let nextBit = 0;
+  let ripple = 0, rippleX = 0, rippleY = 0, shake = 0;
+
+  function paintSprites() {
+    glow.width = glow.height = 128;
+    const g = glow.getContext("2d")!;
+    const fill = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    fill.addColorStop(0, `rgba(${palette.accent},0.75)`);
+    fill.addColorStop(0.25, `rgba(${palette.accent},0.25)`);
+    fill.addColorStop(1, `rgba(${palette.accent},0)`);
+    g.fillStyle = fill;
+    g.fillRect(0, 0, 128, 128);
+
+    backdrop.width = canvas.width;
+    backdrop.height = canvas.height;
+    const b = backdrop.getContext("2d")!;
+    b.fillStyle = palette.bg;
+    b.fillRect(0, 0, backdrop.width, backdrop.height);
+    const haze = b.createRadialGradient(
+      backdrop.width / 2, backdrop.height * 0.3, 0,
+      backdrop.width / 2, backdrop.height * 0.3, backdrop.height * 0.7,
+    );
+    haze.addColorStop(0, palette.haze);
+    haze.addColorStop(1, "rgba(0,0,0,0)");
+    b.fillStyle = haze;
+    b.fillRect(0, 0, backdrop.width, backdrop.height);
+
+    stars.width = canvas.width;
+    stars.height = canvas.height;
+    const s = stars.getContext("2d")!;
+    s.fillStyle = "#fff";
+    const count = Math.round((cssW * cssH) / 9000);
+    for (let i = 0; i < count; i++) {
+      s.globalAlpha = 0.1 + Math.random() * 0.35;
+      const size = (Math.random() < 0.9 ? 1 : 2) * ratio;
+      s.fillRect(Math.random() * stars.width, Math.random() * stars.height, size, size);
+    }
+  }
+
+  function resize() {
+    cssW = canvas.clientWidth || 1;
+    cssH = canvas.clientHeight || 1;
+    ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(cssW * ratio);
+    canvas.height = Math.round(cssH * ratio);
+    scale = Math.min(cssW / WIDTH, cssH / MIN_HEIGHT);
+    viewW = cssW / scale;
+    viewH = cssH / scale;
+    left = (viewW - WIDTH) / 2;
+    paintSprites();
+  }
+
+  // The start node sits higher so the title has room underneath.
+  const cameraTarget = (game: Game) => game.current.y - viewH * (game.started ? 0.62 : 0.4);
+
+  function reset(game: Game) {
+    camY = cameraTarget(game);
+    trailSize = 0;
+    ripple = shake = 0;
+    bitLife.fill(0);
+  }
+
+  function burst(x: number, y: number, count: number, speed: number) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * TAU;
+      const v = speed * (0.3 + Math.random() * 0.7);
+      bitX[nextBit] = x;
+      bitY[nextBit] = y;
+      bitVX[nextBit] = Math.cos(a) * v;
+      bitVY[nextBit] = Math.sin(a) * v;
+      bitLife[nextBit] = 1;
+      nextBit = (nextBit + 1) % PARTICLES;
+    }
+  }
+
+  function onLatch(game: Game) {
+    ripple = 1;
+    rippleX = game.current.x;
+    rippleY = game.current.y;
+    burst(game.x, game.y, 8 + game.combo * 3, 160);
+  }
+
+  function onDeath(game: Game) {
+    burst(game.x, game.y, 60, 320);
+    if (!reducedMotion) shake = 1;
+  }
+
+  const sprite = (x: number, y: number, size: number) => ctx.drawImage(glow, x - size / 2, y - size / 2, size, size);
+
+  function ring(x: number, y: number, r: number, alpha: number, width: number) {
+    ctx.strokeStyle = `rgba(${palette.accent},${alpha})`;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.stroke();
+  }
+
+  /** `alpha` blends the last two physics steps; `dt` drives effects only. */
+  function draw(game: Game, alpha: number, dt: number) {
+    camY += (cameraTarget(game) - camY) * (1 - Math.exp(-6 * dt));
+    const x = game.px + (game.x - game.px) * alpha;
+    const y = game.py + (game.y - game.py) * alpha;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(backdrop, 0, 0);
+    const offset = Math.round((((-camY * scale * ratio * 0.25) % canvas.height) + canvas.height) % canvas.height);
+    ctx.drawImage(stars, 0, offset);
+    ctx.drawImage(stars, 0, offset - canvas.height);
+
+    shake = Math.max(0, shake - dt * 3);
+    const jitter = shake * shake * 9;
+    const k = scale * ratio;
+    ctx.setTransform(
+      k, 0, 0, k,
+      (left + (Math.random() - 0.5) * jitter) * k,
+      (-camY + (Math.random() - 0.5) * jitter) * k,
+    );
+
+    // Column edges: flying much past them loses the spark.
+    if (left > 30) {
+      ctx.fillStyle = "rgba(255,255,255,0.07)";
+      ctx.fillRect(-30, camY, 1, viewH);
+      ctx.fillRect(WIDTH + 29, camY, 1, viewH);
+    }
+
+    ctx.globalCompositeOperation = "lighter";
+    for (const node of game.nodes) {
+      if (node.y < camY - 60 || node.y > camY + viewH + 60) continue;
+      const nx = node.px + (node.x - node.px) * alpha;
+      const active = node === game.current && game.state === "orbit";
+      const ahead = node.index > game.current.index;
+      const strength = active ? 1 : ahead ? 0.7 : 0.25;
+      ctx.globalAlpha = strength;
+      sprite(nx, node.y, 90);
+      ctx.globalAlpha = 1;
+      ring(nx, node.y, node.reach, 0.22 * strength, 1);
+      if (active) ring(nx, node.y, ORBIT_RADIUS, 0.55, 1.5);
+      ctx.fillStyle = ahead || active ? "#fff" : "rgba(255,255,255,0.35)";
+      ctx.beginPath();
+      ctx.arc(nx, node.y, 6, 0, TAU);
+      ctx.fill();
+    }
+
+    if (game.state === "orbit") {
+      // The tether itself, plus a short hint of where a release would go.
+      const nx = game.current.px + (game.current.x - game.current.px) * alpha;
+      ctx.strokeStyle = `rgba(${palette.accent},0.7)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(nx, game.current.y);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      const ux = -Math.sin(game.angle) * game.dir, uy = Math.cos(game.angle) * game.dir;
+      const length = game.current.index < 6 ? 8 : 3;
+      ctx.fillStyle = "#fff";
+      for (let i = 1; i <= length; i++) {
+        ctx.globalAlpha = 0.4 * (1 - i / (length + 1));
+        ctx.fillRect(x + ux * i * 16 - 1.5, y + uy * i * 16 - 1.5, 3, 3);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    if (game.state !== "dead") {
+      trailX[trailHead] = x;
+      trailY[trailHead] = y;
+      trailHead = (trailHead + 1) % TRAIL;
+      trailSize = Math.min(TRAIL, trailSize + 1);
+    } else {
+      trailSize = Math.max(0, trailSize - 1);
+    }
+    for (let i = 0; i < trailSize; i++) {
+      const j = (trailHead - 1 - i + TRAIL) % TRAIL;
+      const fade = 1 - i / TRAIL;
+      ctx.globalAlpha = fade * 0.5;
+      sprite(trailX[j], trailY[j], 8 + 26 * fade);
+    }
+    ctx.globalAlpha = 1;
+
+    if (game.state !== "dead") {
+      sprite(x, y, 54);
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(x, y, 6.5, 0, TAU);
+      ctx.fill();
+    }
+
+    if (ripple > 0) {
+      ring(rippleX, rippleY, ORBIT_RADIUS + (1 - ripple) * 70, ripple * 0.8, 2);
+      ripple -= dt * 2.2;
+    }
+
+    ctx.fillStyle = `rgb(${palette.accent})`;
+    for (let i = 0; i < PARTICLES; i++) {
+      if (bitLife[i] <= 0) continue;
+      bitLife[i] -= dt * 1.6;
+      bitX[i] += bitVX[i] * dt;
+      bitY[i] += bitVY[i] * dt;
+      ctx.globalAlpha = Math.max(0, bitLife[i]);
+      ctx.fillRect(bitX[i] - 2, bitY[i] - 2, 4, 4);
+    }
+    ctx.globalAlpha = 1;
+
+    // The rising dark, with a bright lip so its height reads at a glance.
+    ctx.globalCompositeOperation = "source-over";
+    const top = game.voidY - camY;
+    if (game.started && top < viewH) {
+      ctx.fillStyle = "rgba(0,0,0,0.82)";
+      ctx.fillRect(-left - 20, game.voidY, viewW + 40, viewH - top + 20);
+      ctx.fillStyle = `rgba(${palette.accent},0.8)`;
+      ctx.fillRect(-left - 20, game.voidY, viewW + 40, 2);
+    }
+  }
+
+  return {
+    draw,
+    reset,
+    resize,
+    onLatch,
+    onDeath,
+    setTheme(theme: Theme) {
+      palette = PALETTES[theme];
+      paintSprites();
+    },
+  };
+}
