@@ -1,25 +1,28 @@
 /**
- * Canvas drawing. Glows and backdrop are pre-rendered once and blitted,
- * and particles live in fixed arrays, so a frame allocates almost nothing.
+ * Canvas drawing. Glows and backdrop are pre-rendered and blitted, colours are
+ * fixed strings faded with globalAlpha, and particles live in fixed arrays, so
+ * a frame allocates almost nothing.
  */
 import { WIDTH, ORBIT_RADIUS, MODES, difficulty, type Game } from "./game.ts";
 
 export type Theme = "red" | "blue";
 const PALETTES = {
-  red: { accent: "255,90,69", bg: "#08060a", haze: "rgba(180,35,26,0.16)" },
-  blue: { accent: "96,165,250", bg: "#05080f", haze: "rgba(37,99,235,0.16)" },
+  red: { accent: "255,90,69", solid: "#ff5a45", bg: "#08060a", haze: "rgba(180,35,26,0.16)" },
+  blue: { accent: "96,165,250", solid: "#60a5fa", bg: "#05080f", haze: "rgba(37,99,235,0.16)" },
 };
 
 /** Least world height kept on screen. */
 const MIN_HEIGHT = 720;
 const TRAIL = 22;
+/** Seconds between trail samples, so the tail is the same length at any refresh rate. */
+const TRAIL_STEP = 1 / 60;
 const PARTICLES = 96;
+const STARS = 160;
 const TAU = Math.PI * 2;
 
 export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean) {
   const ctx = canvas.getContext("2d", { alpha: false })!;
   const backdrop = document.createElement("canvas");
-  const stars = document.createElement("canvas");
   const glow = document.createElement("canvas");
   let palette = PALETTES.red;
 
@@ -29,7 +32,10 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
   let label = "", labelLife = 0, labelX = 0, labelY = 0;
 
   const trailX = new Float32Array(TRAIL), trailY = new Float32Array(TRAIL);
-  let trailHead = 0, trailSize = 0;
+  let trailHead = 0, trailSize = 0, trailClock = 0;
+  // Stars as fractions of the screen: x, y, brightness, size.
+  const star = Float32Array.from({ length: STARS * 4 }, () => Math.random());
+  let starCount = 0;
   const bitX = new Float32Array(PARTICLES), bitY = new Float32Array(PARTICLES);
   const bitVX = new Float32Array(PARTICLES), bitVY = new Float32Array(PARTICLES);
   const bitLife = new Float32Array(PARTICLES);
@@ -59,17 +65,6 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     haze.addColorStop(1, "rgba(0,0,0,0)");
     b.fillStyle = haze;
     b.fillRect(0, 0, backdrop.width, backdrop.height);
-
-    stars.width = canvas.width;
-    stars.height = canvas.height;
-    const s = stars.getContext("2d")!;
-    s.fillStyle = "#fff";
-    const count = Math.round((cssW * cssH) / 9000);
-    for (let i = 0; i < count; i++) {
-      s.globalAlpha = 0.1 + Math.random() * 0.35;
-      const size = (Math.random() < 0.9 ? 1 : 2) * ratio;
-      s.fillRect(Math.random() * stars.width, Math.random() * stars.height, size, size);
-    }
   }
 
   function resize() {
@@ -82,6 +77,7 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     viewW = cssW / scale;
     viewH = cssH / scale;
     left = (viewW - WIDTH) / 2;
+    starCount = Math.min(STARS, Math.round((cssW * cssH) / 9000));
     paintSprites();
   }
 
@@ -91,7 +87,7 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
   function reset(game: Game, menu = false) {
     camY = cameraTarget(game, menu);
     labelLife = 0;
-    trailSize = 0;
+    trailSize = trailClock = 0;
     ripple = shake = 0;
     bitLife.fill(0);
   }
@@ -138,11 +134,13 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
   const sprite = (x: number, y: number, size: number) => ctx.drawImage(glow, x - size / 2, y - size / 2, size, size);
 
   function ring(x: number, y: number, r: number, alpha: number, width: number) {
-    ctx.strokeStyle = `rgba(${palette.accent},${alpha})`;
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = palette.solid;
     ctx.lineWidth = width;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, TAU);
     ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   /** `alpha` blends the last two physics steps; `dt` drives effects only. */
@@ -154,9 +152,16 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = "source-over";
     ctx.drawImage(backdrop, 0, 0);
-    const offset = Math.round((((-camY * scale * ratio * 0.25) % canvas.height) + canvas.height) % canvas.height);
-    ctx.drawImage(stars, 0, offset);
-    ctx.drawImage(stars, 0, offset - canvas.height);
+    // A few small squares are far cheaper than blending two full-screen layers.
+    const drift = -camY * scale * ratio * 0.25;
+    ctx.fillStyle = "#fff";
+    for (let i = 0; i < starCount * 4; i += 4) {
+      const sy = (((star[i + 1] * canvas.height + drift) % canvas.height) + canvas.height) % canvas.height;
+      const size = (star[i + 3] < 0.9 ? 1 : 2) * ratio;
+      ctx.globalAlpha = 0.1 + star[i + 2] * 0.35;
+      ctx.fillRect(star[i] * canvas.width, sy, size, size);
+    }
+    ctx.globalAlpha = 1;
 
     shake = Math.max(0, shake - dt * 3);
     const jitter = shake * shake * 9;
@@ -209,12 +214,14 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     if (game.state === "orbit" && !menu) {
       // The tether itself, plus a short hint of where a release would go.
       const nx = game.current.px + (game.current.x - game.current.px) * alpha;
-      ctx.strokeStyle = `rgba(${palette.accent},0.7)`;
+      ctx.globalAlpha = 0.7;
+      ctx.strokeStyle = palette.solid;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(nx, game.current.y);
       ctx.lineTo(x, y);
       ctx.stroke();
+      ctx.globalAlpha = 1;
       const ux = -Math.sin(game.angle) * game.dir, uy = Math.cos(game.angle) * game.dir;
       const [early, late] = MODES[game.mode].guide;
       const length = Math.round(early + (late - early) * Math.min(1, difficulty(game.current.index) * 5));
@@ -226,13 +233,17 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ctx.globalAlpha = 1;
     }
 
-    if (game.state !== "dead") {
-      trailX[trailHead] = x;
-      trailY[trailHead] = y;
-      trailHead = (trailHead + 1) % TRAIL;
-      trailSize = Math.min(TRAIL, trailSize + 1);
-    } else {
-      trailSize = Math.max(0, trailSize - 1);
+    trailClock += dt;
+    while (trailClock >= TRAIL_STEP) {
+      trailClock -= TRAIL_STEP;
+      if (game.state !== "dead") {
+        trailX[trailHead] = x;
+        trailY[trailHead] = y;
+        trailHead = (trailHead + 1) % TRAIL;
+        trailSize = Math.min(TRAIL, trailSize + 1);
+      } else {
+        trailSize = Math.max(0, trailSize - 1);
+      }
     }
     for (let i = 0; i < trailSize; i++) {
       const j = (trailHead - 1 - i + TRAIL) % TRAIL;
@@ -255,7 +266,7 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ripple -= dt * 2.2;
     }
 
-    ctx.fillStyle = `rgb(${palette.accent})`;
+    ctx.fillStyle = palette.solid;
     for (let i = 0; i < PARTICLES; i++) {
       if (bitLife[i] <= 0) continue;
       bitLife[i] -= dt * 1.6;
@@ -282,8 +293,10 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     if (game.started && top < viewH) {
       ctx.fillStyle = "rgba(0,0,0,0.82)";
       ctx.fillRect(-left - 20, game.voidY, viewW + 40, viewH - top + 20);
-      ctx.fillStyle = `rgba(${palette.accent},0.8)`;
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = palette.solid;
       ctx.fillRect(-left - 20, game.voidY, viewW + 40, 2);
+      ctx.globalAlpha = 1;
     }
   }
 

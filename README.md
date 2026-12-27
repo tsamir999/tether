@@ -25,6 +25,7 @@ TypeScript, Canvas and the Web Audio API. No runtime dependencies, and no image 
 
 - **Fixed 120 Hz physics** with interpolated rendering, so it plays the same on 60 Hz and 120 Hz screens.
 - **Pre-rendered glows and background** instead of per-frame shadows and gradients.
+- **Nothing redrawn while paused or on a finished run**, to spare the battery.
 - **Fixed-size particle and trail buffers**, so drawing allocates almost nothing.
 - **Rules kept apart from the screen** (`src/game.ts`), so they run in tests. A bot climbs 60 nodes on 200 different layouts in each mode to check that levels stay beatable.
 

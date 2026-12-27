@@ -7,6 +7,8 @@ import { load, save } from "./storage.ts";
 const STEP = 1 / 120;
 /** Ignore input just after a crash, so a late tap does not skip the result. */
 const RETRY_DELAY = 500;
+/** The crash effects are over by now, so the results screen can stop redrawing. */
+const SETTLE_TIME = 2000;
 const MODE_NOTES: Record<Mode, string> = {
   chill: "Wide rings, gentle spin, slow dark.",
   normal: "The way it is meant to be played.",
@@ -125,7 +127,8 @@ function frame(now: number) {
   // Capped, so a stalled tab does not fast-forward the game.
   const dt = Math.min((now - previous) / 1000 || 0, 0.05);
   previous = now;
-  if (screen !== "paused") {
+  // A still picture costs no battery: nothing is drawn while paused or settled.
+  if (screen !== "paused" && !(screen === "over" && now - diedAt > SETTLE_TIME)) {
     accumulator += dt;
     while (accumulator >= STEP) {
       step(game, STEP);
