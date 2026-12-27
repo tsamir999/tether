@@ -3,7 +3,7 @@
  * fixed strings faded with globalAlpha, and particles live in fixed arrays, so
  * a frame allocates almost nothing.
  */
-import { WIDTH, ORBIT_RADIUS, MODES, difficulty, type Game } from "./game.ts";
+import { WIDTH, ORBIT_RADIUS, MODES, difficulty, levelOf, NODES_PER_LEVEL, type Game } from "./game.ts";
 
 export type Theme = "red" | "blue";
 const PALETTES = {
@@ -19,6 +19,8 @@ const TRAIL_STEP = 1 / 60;
 const PARTICLES = 96;
 const STARS = 160;
 const TAU = Math.PI * 2;
+const DASHES = [7, 7];
+const SOLID: number[] = [];
 
 export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean) {
   const ctx = canvas.getContext("2d", { alpha: false })!;
@@ -110,7 +112,7 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     rippleX = game.current.x;
     rippleY = game.current.y;
     burst(game.x, game.y, game.perfect ? 36 : 8 + game.combo * 3, game.perfect ? 240 : 160);
-    const zone = game.current.index % 10 === 0 ? `${game.current.index} nodes` : "";
+    const zone = game.current.index % NODES_PER_LEVEL === 0 ? `Level ${levelOf(game.current.index)}` : "";
     popup(zone || (game.perfect ? `Perfect +${game.gained}` : `+${game.gained}`), rippleX, rippleY - 62);
   }
 
@@ -124,6 +126,20 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
   function onGem(game: Game) {
     burst(game.x, game.y, 18, 200);
     popup("+3", game.x, game.y - 20);
+  }
+
+  function onShield(game: Game) {
+    burst(game.x, game.y, 24, 220);
+    popup("Shield", game.x, game.y - 20);
+  }
+
+  function onSaved(game: Game) {
+    ripple = 1;
+    rippleX = game.current.x;
+    rippleY = game.current.y;
+    trailSize = 0;
+    burst(game.x, game.y, 40, 260);
+    popup("Saved!", game.current.x, game.current.y - 62);
   }
 
   function onDeath(game: Game) {
@@ -189,7 +205,19 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ctx.globalAlpha = strength;
       sprite(nx, node.y, 90);
       ctx.globalAlpha = 1;
-      ring(nx, node.y, node.reach, 0.22 * strength, 1);
+      // A dashed ring marks a node that will break.
+      if (node.fragile) ctx.setLineDash(DASHES);
+      ring(nx, node.y, node.reach, (node.fragile ? 0.7 : 0.22) * strength, node.fragile ? 2 : 1);
+      ctx.setLineDash(SOLID);
+      if (active && node.fragile) {
+        // Time left before it breaks, as an arc that runs out.
+        const left = Math.max(0, 1 - game.swept / (MODES[game.mode].breakTurns * TAU));
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(nx, node.y, 16, -TAU / 4, -TAU / 4 + TAU * left);
+        ctx.stroke();
+      }
       if (active) ring(nx, node.y, ORBIT_RADIUS, 0.55, 1.5);
       ctx.fillStyle = ahead || active ? "#fff" : "rgba(255,255,255,0.35)";
       ctx.beginPath();
@@ -197,18 +225,25 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ctx.fill();
     }
 
-    // Gems are small diamonds that bob gently.
+    // Gems are diamonds, shields are rings; both bob gently.
     for (const node of game.nodes) {
-      if (!node.gem || node.index <= game.current.index) continue;
-      const gy = node.gemY + Math.sin(game.time * 3 + node.index) * 3;
-      sprite(node.gemX, gy, 44);
+      if (!node.pickup || node.index <= game.current.index) continue;
+      const px = node.pickupX;
+      const py = node.pickupY + Math.sin(game.time * 3 + node.index) * 3;
+      sprite(px, py, 44);
       ctx.fillStyle = "#fff";
       ctx.beginPath();
-      ctx.moveTo(node.gemX, gy - 8);
-      ctx.lineTo(node.gemX + 6, gy);
-      ctx.lineTo(node.gemX, gy + 8);
-      ctx.lineTo(node.gemX - 6, gy);
-      ctx.fill();
+      if (node.pickup === "gem") {
+        ctx.moveTo(px, py - 8);
+        ctx.lineTo(px + 6, py);
+        ctx.lineTo(px, py + 8);
+        ctx.lineTo(px - 6, py);
+        ctx.fill();
+      } else {
+        ctx.arc(px, py, 3.5, 0, TAU);
+        ctx.fill();
+        ring(px, py, 10, 1, 2);
+      }
     }
 
     if (game.state === "orbit" && !menu) {
@@ -259,6 +294,7 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ctx.beginPath();
       ctx.arc(x, y, 6.5, 0, TAU);
       ctx.fill();
+      if (game.shield) ring(x, y, 13, 0.9, 2);
     }
 
     if (ripple > 0) {
@@ -306,6 +342,8 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     resize,
     onLatch,
     onGem,
+    onShield,
+    onSaved,
     onDeath,
     setTheme(theme: Theme) {
       palette = PALETTES[theme];

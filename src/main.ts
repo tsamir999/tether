@@ -1,6 +1,12 @@
 import "./style.css";
-import { muted, playClick, playDeath, playGem, playLatch, playPerfect, playRelease, toggleMute, unlock } from "./audio.ts";
-import { createGame, release, step, EVENT_DEATH, EVENT_GEM, EVENT_LATCH, EVENT_RELEASE, type Mode } from "./game.ts";
+import {
+  muted, playBreak, playClick, playDeath, playGem, playHeartbeat, playLatch, playLevel,
+  playPerfect, playRelease, playShield, toggleMute, unlock,
+} from "./audio.ts";
+import {
+  createGame, levelOf, release, step, type Mode,
+  EVENT_BREAK, EVENT_DEATH, EVENT_GEM, EVENT_LATCH, EVENT_LEVEL, EVENT_RELEASE, EVENT_SAVED, EVENT_SHIELD,
+} from "./game.ts";
 import { createRenderer, type Theme } from "./render.ts";
 import { load, save } from "./storage.ts";
 
@@ -9,6 +15,8 @@ const STEP = 1 / 120;
 const RETRY_DELAY = 500;
 /** The crash effects are over by now, so the results screen can stop redrawing. */
 const SETTLE_TIME = 2000;
+/** The heartbeat starts when the dark is this close below the spark. */
+const DANGER_DISTANCE = 110;
 const MODE_NOTES: Record<Mode, string> = {
   chill: "Wide rings, gentle spin, slow dark.",
   normal: "The way it is meant to be played.",
@@ -29,6 +37,7 @@ let screen: Screen = "home";
 let diedAt = 0;
 let accumulator = 0;
 let previous = 0;
+let beatIn = 0;
 
 const bestFor = (m: Mode) => Number(load(`best-${m}`)) || 0;
 
@@ -92,7 +101,7 @@ function finish() {
   const best = bestFor(game.mode);
   const record = game.score > best;
   if (record) save(`best-${game.mode}`, String(game.score));
-  el("over-mode").textContent = `${game.mode[0].toUpperCase()}${game.mode.slice(1)} run`;
+  el("over-mode").textContent = `${game.mode[0].toUpperCase()}${game.mode.slice(1)} run · level ${levelOf(game.current.index)}`;
   el("final").textContent = String(game.score);
   el("record").textContent = record ? "New best!" : `Best ${best}`;
   el("stat-nodes").textContent = String(game.current.index);
@@ -109,10 +118,21 @@ function handleEvents() {
     showScore();
   }
   if (game.events & EVENT_LATCH) {
-    playLatch(game.combo);
+    playLatch(game.combo, game.current.index, levelOf(game.current.index));
     if (game.perfect) playPerfect();
     renderer.onLatch(game);
     showScore();
+  }
+  if (game.events & EVENT_LEVEL) playLevel();
+  if (game.events & EVENT_BREAK) playBreak();
+  if (game.events & EVENT_SHIELD) {
+    playShield();
+    renderer.onShield(game);
+  }
+  if (game.events & EVENT_SAVED) {
+    playShield();
+    navigator.vibrate?.(30);
+    renderer.onSaved(game);
   }
   if (game.events & EVENT_DEATH) {
     playDeath();
@@ -135,6 +155,11 @@ function frame(now: number) {
       accumulator -= STEP;
     }
     handleEvents();
+    beatIn -= dt;
+    if (screen === "playing" && game.started && game.state !== "dead" && game.voidY - game.y < DANGER_DISTANCE && beatIn <= 0) {
+      playHeartbeat();
+      beatIn = 0.7;
+    }
     renderer.draw(game, accumulator / STEP, dt, screen === "home");
   }
   requestAnimationFrame(frame);
