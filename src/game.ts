@@ -12,6 +12,21 @@ const NODE_MARGIN = 62;
 export const EVENT_RELEASE = 1;
 export const EVENT_LATCH = 2;
 export const EVENT_DEATH = 4;
+export const EVENT_GEM = 8;
+
+const GEM_REACH = 20;
+export const GEM_POINTS = 3;
+export const PERFECT_POINTS = 2;
+/** A shot aimed this close to a node's centre counts as perfect. */
+const PERFECT_AIM = 9;
+
+/** Each pair is [value at the start, value once fully ramped]. */
+export const MODES = {
+  chill: { reach: [62, 46], spin: [2.3, 3], gap: [150, 205], voidSpeed: [9, 45], driftFrom: 30, guide: [8, 6] },
+  normal: { reach: [54, 34], spin: [2.7, 3.6], gap: [160, 230], voidSpeed: [16, 75], driftFrom: 12, guide: [8, 3] },
+  hard: { reach: [46, 30], spin: [3.1, 4], gap: [175, 240], voidSpeed: [24, 95], driftFrom: 5, guide: [5, 0] },
+} as const;
+export type Mode = keyof typeof MODES;
 
 export interface Node {
   index: number;
@@ -25,9 +40,20 @@ export interface Node {
   phase: number;
   /** Distance at which the spark latches on. */
   reach: number;
+  /** A bonus gem on the way to this node. */
+  gem: boolean;
+  gemX: number;
+  gemY: number;
 }
 
 export interface Game {
+  mode: Mode;
+  /** Whether the shot in flight was aimed at a node's centre. */
+  perfect: boolean;
+  gems: number;
+  bestCombo: number;
+  /** Points from the latest latch, for the on-screen popup. */
+  gained: number;
   state: "orbit" | "flight" | "dead";
   x: number;
   y: number;
@@ -68,16 +94,18 @@ export function mulberry32(seed: number): () => number {
 
 /** 0 at the start, 1 once the game is as hard as it gets. */
 export const difficulty = (index: number) => Math.min(1, index / 40);
-export const spinSpeed = (index: number) => 2.7 + 0.9 * difficulty(index);
+const ramp = ([from, to]: readonly [number, number], index: number) => from + (to - from) * difficulty(index);
+export const spinSpeed = (mode: Mode, index: number) => ramp(MODES[mode].spin, index);
 
-function makeNode(index: number, previous: Node | undefined, random: () => number): Node {
+function makeNode(mode: Mode, index: number, previous: Node | undefined, random: () => number): Node {
+  const rules = MODES[mode];
   const d = difficulty(index);
   let x = WIDTH / 2;
   let y = 0;
   let swing = 0;
   if (previous) {
-    y = previous.y - (160 + 70 * d + random() * 20);
-    if (index > 12 && random() < 0.25 + 0.4 * d) swing = 20 + 35 * d;
+    y = previous.y - (ramp(rules.gap, index) + random() * 20);
+    if (index > rules.driftFrom && random() < 0.25 + 0.4 * d) swing = 20 + 35 * d;
     const min = NODE_MARGIN + swing;
     const max = WIDTH - NODE_MARGIN - swing;
     x = min + random() * (max - min);
@@ -87,22 +115,34 @@ function makeNode(index: number, previous: Node | undefined, random: () => numbe
     }
   }
   const phase = random() * Math.PI * 2;
-  return { index, x, y, px: x, homeX: x, swing, phase, reach: 54 - 20 * d };
+  const node: Node = {
+    index, x, y, px: x, homeX: x, swing, phase, reach: ramp(rules.reach, index),
+    gem: false, gemX: 0, gemY: 0,
+  };
+  if (previous && index > 2 && random() < 0.3) {
+    // Off the straight line between nodes, so collecting it takes a bolder shot.
+    node.gem = true;
+    const side = random() < 0.5 ? -34 : 34;
+    node.gemX = Math.min(WIDTH - 30, Math.max(30, (previous.homeX + x) / 2 + side));
+    node.gemY = (previous.y + y) / 2;
+  }
+  return node;
 }
 
 function fillNodes(game: Game) {
   const { nodes, current } = game;
   while (nodes[nodes.length - 1].index < current.index + 8) {
     const last = nodes[nodes.length - 1];
-    nodes.push(makeNode(last.index + 1, last, game.random));
+    nodes.push(makeNode(game.mode, last.index + 1, last, game.random));
   }
   while (nodes[0].index < current.index - 2) nodes.shift();
 }
 
-export function createGame(random: () => number = Math.random): Game {
-  const first = makeNode(0, undefined, random);
+export function createGame(random: () => number = Math.random, mode: Mode = "normal"): Game {
+  const first = makeNode(mode, 0, undefined, random);
   const x = first.x + ORBIT_RADIUS;
   const game: Game = {
+    mode, perfect: false, gems: 0, bestCombo: 0, gained: 0,
     state: "orbit",
     x, y: first.y, px: x, py: first.y, vx: 0, vy: 0,
     angle: 0, radius: ORBIT_RADIUS, dir: 1,
@@ -121,6 +161,7 @@ export function release(game: Game): boolean {
   game.state = "flight";
   game.airTime = 0;
   game.started = true;
+  game.perfect = false;
   game.events |= EVENT_RELEASE;
   return true;
 }
@@ -130,7 +171,11 @@ function latch(game: Game, node: Node) {
   const dy = game.y - node.y;
   // A release inside the first full turn keeps the combo going.
   game.combo = game.swept < Math.PI * 2 ? Math.min(game.combo + 1, 5) : 1;
-  game.score += (node.index - game.current.index) * game.combo;
+  game.bestCombo = Math.max(game.bestCombo, game.combo);
+  // Judged on the line of flight, so it rewards aim rather than the latch ring.
+  game.perfect = Math.abs(dx * game.vy - dy * game.vx) / FLIGHT_SPEED < PERFECT_AIM;
+  game.gained = (node.index - game.current.index) * game.combo + (game.perfect ? PERFECT_POINTS : 0);
+  game.score += game.gained;
   game.current = node;
   game.dir = dx * game.vy - dy * game.vx < 0 ? -1 : 1;
   game.angle = Math.atan2(dy, dx);
@@ -158,13 +203,13 @@ export function step(game: Game, dt: number) {
   }
 
   if (game.started) {
-    game.voidY -= Math.min(75, 16 + game.current.index * 1.2) * dt;
+    game.voidY -= ramp(MODES[game.mode].voidSpeed, game.current.index) * dt;
     // The void never trails far behind, so climbing fast buys limited safety.
     game.voidY = Math.min(game.voidY, game.current.y + 330);
   }
 
   if (game.state === "orbit") {
-    const turn = spinSpeed(game.current.index) * dt;
+    const turn = spinSpeed(game.mode, game.current.index) * dt;
     game.angle += turn * game.dir;
     game.swept += turn;
     game.radius += (ORBIT_RADIUS - game.radius) * Math.min(1, dt * 10);
@@ -176,6 +221,12 @@ export function step(game: Game, dt: number) {
     game.y += game.vy * dt;
     for (const node of game.nodes) {
       if (node.index <= game.current.index) continue;
+      if (node.gem && (game.x - node.gemX) ** 2 + (game.y - node.gemY) ** 2 <= GEM_REACH ** 2) {
+        node.gem = false;
+        game.gems++;
+        game.score += GEM_POINTS;
+        game.events |= EVENT_GEM;
+      }
       const dx = game.x - node.x;
       const dy = game.y - node.y;
       if (dx * dx + dy * dy <= node.reach * node.reach) {

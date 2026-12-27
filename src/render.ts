@@ -2,7 +2,7 @@
  * Canvas drawing. Glows and backdrop are pre-rendered once and blitted,
  * and particles live in fixed arrays, so a frame allocates almost nothing.
  */
-import { WIDTH, ORBIT_RADIUS, type Game } from "./game.ts";
+import { WIDTH, ORBIT_RADIUS, MODES, difficulty, type Game } from "./game.ts";
 
 export type Theme = "red" | "blue";
 const PALETTES = {
@@ -25,6 +25,8 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
 
   let cssW = 0, cssH = 0, ratio = 1, scale = 1, viewW = WIDTH, viewH = MIN_HEIGHT, left = 0;
   let camY = 0;
+  // One floating label at a time is enough, and needs no allocation per frame.
+  let label = "", labelLife = 0, labelX = 0, labelY = 0;
 
   const trailX = new Float32Array(TRAIL), trailY = new Float32Array(TRAIL);
   let trailHead = 0, trailSize = 0;
@@ -83,11 +85,12 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     paintSprites();
   }
 
-  // The start node sits higher so the title has room underneath.
-  const cameraTarget = (game: Game) => game.current.y - viewH * (game.started ? 0.62 : 0.4);
+  // On the menu the start node sits high, leaving room for the buttons.
+  const cameraTarget = (game: Game, menu = false) => game.current.y - viewH * (menu ? 0.2 : 0.62);
 
-  function reset(game: Game) {
-    camY = cameraTarget(game);
+  function reset(game: Game, menu = false) {
+    camY = cameraTarget(game, menu);
+    labelLife = 0;
     trailSize = 0;
     ripple = shake = 0;
     bitLife.fill(0);
@@ -110,7 +113,21 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     ripple = 1;
     rippleX = game.current.x;
     rippleY = game.current.y;
-    burst(game.x, game.y, 8 + game.combo * 3, 160);
+    burst(game.x, game.y, game.perfect ? 36 : 8 + game.combo * 3, game.perfect ? 240 : 160);
+    const zone = game.current.index % 10 === 0 ? `${game.current.index} nodes` : "";
+    popup(zone || (game.perfect ? `Perfect +${game.gained}` : `+${game.gained}`), rippleX, rippleY - 62);
+  }
+
+  function popup(text: string, x: number, y: number) {
+    label = text;
+    labelLife = 1;
+    labelX = Math.min(WIDTH - 60, Math.max(60, x));
+    labelY = y;
+  }
+
+  function onGem(game: Game) {
+    burst(game.x, game.y, 18, 200);
+    popup("+3", game.x, game.y - 20);
   }
 
   function onDeath(game: Game) {
@@ -129,8 +146,8 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
   }
 
   /** `alpha` blends the last two physics steps; `dt` drives effects only. */
-  function draw(game: Game, alpha: number, dt: number) {
-    camY += (cameraTarget(game) - camY) * (1 - Math.exp(-6 * dt));
+  function draw(game: Game, alpha: number, dt: number, menu = false) {
+    camY += (cameraTarget(game, menu) - camY) * (1 - Math.exp(-6 * dt));
     const x = game.px + (game.x - game.px) * alpha;
     const y = game.py + (game.y - game.py) * alpha;
 
@@ -175,7 +192,21 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ctx.fill();
     }
 
-    if (game.state === "orbit") {
+    // Gems are small diamonds that bob gently.
+    for (const node of game.nodes) {
+      if (!node.gem || node.index <= game.current.index) continue;
+      const gy = node.gemY + Math.sin(game.time * 3 + node.index) * 3;
+      sprite(node.gemX, gy, 44);
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.moveTo(node.gemX, gy - 8);
+      ctx.lineTo(node.gemX + 6, gy);
+      ctx.lineTo(node.gemX, gy + 8);
+      ctx.lineTo(node.gemX - 6, gy);
+      ctx.fill();
+    }
+
+    if (game.state === "orbit" && !menu) {
       // The tether itself, plus a short hint of where a release would go.
       const nx = game.current.px + (game.current.x - game.current.px) * alpha;
       ctx.strokeStyle = `rgba(${palette.accent},0.7)`;
@@ -185,7 +216,8 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
       ctx.lineTo(x, y);
       ctx.stroke();
       const ux = -Math.sin(game.angle) * game.dir, uy = Math.cos(game.angle) * game.dir;
-      const length = game.current.index < 6 ? 8 : 3;
+      const [early, late] = MODES[game.mode].guide;
+      const length = Math.round(early + (late - early) * Math.min(1, difficulty(game.current.index) * 5));
       ctx.fillStyle = "#fff";
       for (let i = 1; i <= length; i++) {
         ctx.globalAlpha = 0.4 * (1 - i / (length + 1));
@@ -234,6 +266,16 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     }
     ctx.globalAlpha = 1;
 
+    if (labelLife > 0) {
+      labelLife -= dt * 1.1;
+      ctx.globalAlpha = Math.max(0, Math.min(1, labelLife * 2));
+      ctx.fillStyle = "#fff";
+      ctx.font = "600 17px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(label, labelX, labelY - (1 - labelLife) * 30);
+      ctx.globalAlpha = 1;
+    }
+
     // The rising dark, with a bright lip so its height reads at a glance.
     ctx.globalCompositeOperation = "source-over";
     const top = game.voidY - camY;
@@ -250,6 +292,7 @@ export function createRenderer(canvas: HTMLCanvasElement, reducedMotion: boolean
     reset,
     resize,
     onLatch,
+    onGem,
     onDeath,
     setTheme(theme: Theme) {
       palette = PALETTES[theme];

@@ -40,3 +40,7 @@ export function playLatch(combo: number) {
   tone(pitch, pitch, 0.22, 0.12, "sine");
   tone(pitch * 2, pitch * 2, 0.12, 0.04, "sine");
 }
+
+export const playGem = () => tone(880, 1760, 0.18, 0.09, "square");
+export const playPerfect = () => tone(1320, 1980, 0.3, 0.07, "sine");
+export const playClick = () => tone(520, 660, 0.07, 0.06, "triangle");

@@ -8,25 +8,71 @@
     <meta name="theme-color" content="#08060a" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
-  <body>
+  <body data-screen="home">
     <canvas id="game" aria-label="Tether game field"></canvas>
 
-    <div id="hud" hidden>
+    <div id="hud">
+      <button id="pause" type="button" aria-label="Pause">II</button>
       <output id="score">0</output>
       <span id="combo"></span>
+      <span id="tip">Tap to let go</span>
     </div>
+
+    <main>
+      <section id="home" class="screen">
+        <h1>Tether</h1>
+        <p class="sub">Let go. Fly. Latch on.</p>
+
+        <fieldset id="modes">
+          <legend>Difficulty</legend>
+          <label><input type="radio" name="mode" value="chill" /><span>Chill</span></label>
+          <label><input type="radio" name="mode" value="normal" /><span>Normal</span></label>
+          <label><input type="radio" name="mode" value="hard" /><span>Hard</span></label>
+        </fieldset>
+        <p class="note" id="mode-note"></p>
+
+        <button id="play" class="primary" type="button">Play</button>
+        <p class="note" id="home-best"></p>
+
+        <details>
+          <summary>How to play</summary>
+          <ul>
+            <li>Tap, click or press Space to let go of a node.</li>
+            <li>Fly into the next ring to latch on.</li>
+            <li>Let go within one turn to build a combo, up to ×5.</li>
+            <li>Aim for the centre for a perfect shot, and grab gems on the way.</li>
+            <li>Stay above the rising dark.</li>
+          </ul>
+        </details>
+      </section>
+
+      <section id="paused" class="screen">
+        <h2>Paused</h2>
+        <button id="resume" class="primary" type="button">Resume</button>
+        <div class="row">
+          <button id="restart" type="button">Restart</button>
+          <button class="to-home" type="button">Home</button>
+        </div>
+      </section>
+
+      <section id="over" class="screen" aria-live="polite">
+        <p class="note" id="over-mode"></p>
+        <h2 id="final">0</h2>
+        <p class="sub" id="record"></p>
+        <dl>
+          <div><dt>Nodes</dt><dd id="stat-nodes">0</dd></div>
+          <div><dt>Best combo</dt><dd id="stat-combo">0</dd></div>
+          <div><dt>Gems</dt><dd id="stat-gems">0</dd></div>
+        </dl>
+        <button id="again" class="primary" type="button">Play again</button>
+        <div class="row"><button class="to-home" type="button">Home</button></div>
+      </section>
+    </main>
 
     <nav>
       <button id="theme" type="button">Blue</button>
       <button id="sound" type="button">Sound on</button>
     </nav>
-
-    <main id="panel" aria-live="polite">
-      <h1 id="title">Tether</h1>
-      <p id="line">Let go. Fly. Latch on.</p>
-      <p id="detail">Quick releases build a combo. Stay above the rising dark.</p>
-      <p id="hint">Tap or press Space</p>
-    </main>
 
     <script type="module" src="/src/main.ts"></script>
   </body>
